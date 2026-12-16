@@ -15,6 +15,9 @@ use crate::BlockDriverOps;
 
 const BLOCK_SIZE: usize = 512;
 
+mod sparse;
+pub use sparse::SparseRamDisk;
+
 /// A RAM disk driver.
 pub enum RamDisk {
     /// A RAM disk backed by heap memory.
