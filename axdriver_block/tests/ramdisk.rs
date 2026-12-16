@@ -1,12 +1,19 @@
 #![cfg(feature = "ramdisk")]
 
-use axdriver_block::{BlockDriverOps, DevError, ramdisk::RamDisk};
+use axdriver_block::{
+    BlockDriverOps, DevError,
+    ramdisk::{RamDisk, SparseRamDisk},
+};
 
 const BLOCK: usize = 512;
 
 #[test]
 fn rounds_capacity_up_and_reads_unwritten_blocks_as_zero() {
-    let mut disk = RamDisk::new(BLOCK + 1);
+    check_empty(RamDisk::new(BLOCK + 1));
+    check_empty(SparseRamDisk::new(BLOCK + 1));
+}
+
+fn check_empty(mut disk: impl BlockDriverOps) {
     assert_eq!(disk.block_size(), BLOCK);
     assert_eq!(disk.num_blocks(), 2);
     let mut data = [0xff; BLOCK * 2];
@@ -16,7 +23,11 @@ fn rounds_capacity_up_and_reads_unwritten_blocks_as_zero() {
 
 #[test]
 fn overwrite_preserves_neighboring_blocks() {
-    let mut disk = RamDisk::new(3 * BLOCK);
+    check_overwrite(RamDisk::new(3 * BLOCK));
+    check_overwrite(SparseRamDisk::new(3 * BLOCK));
+}
+
+fn check_overwrite(mut disk: impl BlockDriverOps) {
     disk.write_block(1, &[1; 2 * BLOCK]).unwrap();
     disk.write_block(2, &[2; BLOCK]).unwrap();
     disk.flush().unwrap();
@@ -29,7 +40,11 @@ fn overwrite_preserves_neighboring_blocks() {
 
 #[test]
 fn rejects_invalid_requests_before_modifying_data() {
-    let mut disk = RamDisk::new(2 * BLOCK);
+    check_invalid(RamDisk::new(2 * BLOCK));
+    check_invalid(SparseRamDisk::new(2 * BLOCK));
+}
+
+fn check_invalid(mut disk: impl BlockDriverOps) {
     disk.write_block(1, &[7; BLOCK]).unwrap();
     for (start, len) in [
         (0, BLOCK - 1),
@@ -51,4 +66,36 @@ fn rejects_invalid_requests_before_modifying_data() {
     let mut data = [0; BLOCK];
     disk.read_block(1, &mut data).unwrap();
     assert_eq!(data, [7; BLOCK]);
+}
+
+#[test]
+fn only_first_writes_allocate_blocks() {
+    let mut disk = SparseRamDisk::new(100 * BLOCK);
+    let mut buf = [0xff; 3 * BLOCK];
+    disk.read_block(97, &mut buf).unwrap();
+    assert_eq!(disk.allocated_blocks(), 0);
+    disk.write_block(98, &[5; BLOCK]).unwrap();
+    disk.write_block(98, &[6; BLOCK]).unwrap();
+    assert_eq!(disk.allocated_blocks(), 1);
+    buf.fill(0xff);
+    disk.read_block(97, &mut buf).unwrap();
+    assert_eq!(buf[..BLOCK], [0; BLOCK]);
+    assert_eq!(buf[BLOCK..2 * BLOCK], [6; BLOCK]);
+    assert_eq!(buf[2 * BLOCK..], [0; BLOCK]);
+    assert!(disk.write_block(99, &buf).is_err());
+    assert_eq!(disk.allocated_blocks(), 1);
+    disk.write_block(97, &[0; 3 * BLOCK]).unwrap();
+    assert_eq!(disk.allocated_blocks(), 3);
+}
+
+#[test]
+fn zero_capacity_accepts_only_empty_requests_at_zero() {
+    fn check(mut disk: impl BlockDriverOps) {
+        disk.read_block(0, &mut []).unwrap();
+        disk.write_block(0, &[]).unwrap();
+        assert!(disk.read_block(1, &mut []).is_err());
+        assert!(disk.write_block(0, &[1; BLOCK]).is_err());
+    }
+    check(RamDisk::new(0));
+    check(SparseRamDisk::new(0));
 }
