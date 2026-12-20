@@ -16,6 +16,7 @@ fn rounds_capacity_up_and_reads_unwritten_blocks_as_zero() {
 fn check_empty(mut disk: impl BlockDriverOps) {
     assert_eq!(disk.block_size(), BLOCK);
     assert_eq!(disk.num_blocks(), 2);
+    // 预填非零值，避免读取函数未写入缓冲区时误判为读零成功。
     let mut data = [0xff; BLOCK * 2];
     disk.read_block(0, &mut data).unwrap();
     assert_eq!(data, [0; BLOCK * 2]);
@@ -77,6 +78,7 @@ fn only_first_writes_allocate_blocks() {
     disk.write_block(98, &[5; BLOCK]).unwrap();
     disk.write_block(98, &[6; BLOCK]).unwrap();
     assert_eq!(disk.allocated_blocks(), 1);
+    // 连读第 97～99 块，仅中间的第 98 块有数据。
     buf.fill(0xff);
     disk.read_block(97, &mut buf).unwrap();
     assert_eq!(buf[..BLOCK], [0; BLOCK]);
@@ -85,6 +87,24 @@ fn only_first_writes_allocate_blocks() {
     assert!(disk.write_block(99, &buf).is_err());
     assert_eq!(disk.allocated_blocks(), 1);
     disk.write_block(97, &[0; 3 * BLOCK]).unwrap();
+    assert_eq!(disk.allocated_blocks(), 3);
+}
+
+#[test]
+fn crosses_table_boundary_and_handles_partial_last_table() {
+    let mut disk = SparseRamDisk::new(129 * BLOCK);
+    disk.write_block(128, &[3; BLOCK]).unwrap();
+    let mut buf = [0xff; 2 * BLOCK];
+    disk.read_block(63, &mut buf).unwrap();
+    assert_eq!(buf, [0; 2 * BLOCK]);
+    buf[..BLOCK].fill(1);
+    buf[BLOCK..].fill(2);
+    disk.write_block(63, &buf).unwrap();
+    let mut result = [0; 2 * BLOCK];
+    disk.read_block(63, &mut result).unwrap();
+    assert_eq!(result, buf);
+    disk.read_block(128, &mut result[..BLOCK]).unwrap();
+    assert_eq!(result[..BLOCK], [3; BLOCK]);
     assert_eq!(disk.allocated_blocks(), 3);
 }
 
