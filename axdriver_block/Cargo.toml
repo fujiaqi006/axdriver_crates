@@ -23,3 +23,7 @@ log = { workspace = true }
 [[example]]
 name = "ramdisk_memory"
 required-features = ["ramdisk"]
+
+[[example]]
+name = "ramdisk_perf"
+required-features = ["ramdisk"]
